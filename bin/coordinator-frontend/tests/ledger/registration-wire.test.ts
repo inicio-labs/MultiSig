@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { registerNodeAccount } from '../../src/lib/nodeRegistration';
+import { readNodeIdentity, readNodeStatus, registerNodeAccount } from '../../src/lib/nodeRegistration';
 
 const RPC = 'https://rpc.testnet.miden.io';
 
@@ -55,11 +55,27 @@ describe('registerNodeAccount', () => {
 
   it.each([
     ['missing genesis', status('0.17.1', Buffer.alloc(0))],
-    ['unsupported protocol', status('0.18.0')],
+    ['unsupported protocol', status('0.19.0')],
   ])('fails before registering on %s', async (_label, bytes) => {
     const calls = stubFetch([response(bytes)]);
     await expect(registerNodeAccount(RPC, id, 'guardian', () => {})).rejects.toThrow(/genesis|version/);
     expect(calls).toHaveLength(1);
+  });
+
+  it('reads the genesis of a node of any version: which network it is does not depend on the protocol generation', async () => {
+    stubFetch([response(status('0.19.0'))]);
+    await expect(readNodeStatus(RPC)).resolves.toEqual({ version: '0.19.0', genesis: `0x${genesis.toString('hex')}` });
+    stubFetch([response(status('0.19.0'))]);
+    await expect(readNodeIdentity(RPC)).rejects.toThrow('Unsupported node version: 0.19.0');
+    stubFetch([response(status('0.19.0', Buffer.alloc(0)))]);
+    await expect(readNodeStatus(RPC)).rejects.toThrow(/genesis/);
+  });
+
+  it('registers with a 0.18 node, as mainnet runs', async () => {
+    const calls = stubFetch([response(status('0.18.0')), response(Buffer.alloc(0))]);
+    await registerNodeAccount(RPC, id, 'guardian', () => {});
+    expect(calls).toHaveLength(2);
+    expect((calls[1].headers as Record<string, string>).accept).toMatch(/^application\/vnd\.miden; version=0\.18\.0; genesis=0x/);
   });
 
   it('propagates node registration errors instead of reporting success', async () => {

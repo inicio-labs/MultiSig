@@ -1,6 +1,6 @@
 # Coordinator Frontend
 
-Next.js application for creating and operating Miden multisig accounts through OpenZeppelin Guardian. The browser runs the Miden client locally and can sign with a local development key, Para, the Miden Wallet extension, or a Ledger over direct USB.
+Next.js application for creating and operating Miden multisig accounts through OpenZeppelin Guardian. The browser runs the Miden client locally and can sign with a local development key, Para, the Bread extension, or a Ledger over direct USB.
 
 ## Compatibility baseline
 
@@ -8,11 +8,11 @@ The versions are pinned together because Guardian proposal serialization must ma
 
 | Package group | Version |
 | --- | --- |
-| `@openzeppelin/guardian-client` | `0.18.1` |
-| `@openzeppelin/miden-multisig-client` | `0.18.1` (0.18.0 clients refuse proposals made by 0.18.1 ones: every app on a Guardian must move together) |
-| `@miden-sdk/miden-sdk` | `0.17.3`, forced for every package via `overrides` (one SDK copy: the app and the multisig client share WASM objects); `miden-multisig-client` 0.18.1 depends on 0.17.3 too. 0.17.1+ fixes consuming/sending V2 faucet assets such as testnet USDCX ("procedure root could not be found"). `tests/ledger/procedure-roots.test.ts` checks the client's hard-coded procedure roots still match. |
-| other `@miden-sdk/*` | `0.17.3` |
-| `@getpara/*` | `3.20.0` |
+| `@openzeppelin/guardian-client` | `0.22.0` |
+| `@openzeppelin/miden-multisig-client` | `0.22.0`, the release built for SDK 0.19.2; it and `guardian-client` move together. The app runs `self_executed`, and for that 0.22.0 sends Guardian the same requests as 0.21.0: what it adds is Bread's dedicated requests in `MidenWalletSigner` (see [Signers](#signers)) and local bookkeeping for proposals Guardian executes, which the app does not use. 0.21.0 was checked against Guardian 0.20.0 servers: a `self_executed` app never sends the request envelope whose 0.19 protocol line a 0.20 server refuses |
+| `@miden-sdk/miden-sdk` | `0.19.2`, forced for every package via `overrides` (one SDK copy: the app and the multisig client share WASM objects); `miden-multisig-client` 0.22.0 pins 0.19.2 itself, and the override keeps it on the app's copy when either pin moves. `tests/ledger/procedure-roots.test.ts` checks the client's hard-coded procedure roots still match. |
+| other `@miden-sdk/*` | `0.19.2` |
+| `@getpara/*` | `3.32.0` |
 
 Keep the installed versions in `package-lock.json` together; do not independently upgrade the Miden or Guardian packages.
 
@@ -23,7 +23,7 @@ This application runs on Miden **testnet** in production (devnet also works) and
 - Node.js 20.19 or newer
 - npm
 - A Guardian `0.18` endpoint on the same Miden network (testnet: `https://guardian-testnet.openzeppelin.com`)
-- Optional: Miden Wallet browser extension or a Para API key
+- Optional: Bread browser extension or a Para API key
 
 ## Environment setup
 
@@ -44,10 +44,33 @@ NEXT_PUBLIC_MIDEN_REGISTRATION_CODE=guardian
 | `NEXT_PUBLIC_MIDEN_NETWORK` | Network name: `devnet`, `testnet`, `mainnet`, `local` or `custom` (wallet network, address prefix, invitation-code rule) | none (required) |
 | `NEXT_PUBLIC_MIDEN_RPC_URL` | Full Miden RPC URL, e.g. `https://rpc.testnet.miden.io` | none (required) |
 | `NEXT_PUBLIC_MIDEN_NOTE_TRANSPORT_URL` | Full note transport URL, e.g. `https://transport.miden.io` | none (required) |
-| `NEXT_PUBLIC_MIDEN_PROVER_URL` | Full remote prover URL, or `local` to prove in the browser | `local` |
+| `NEXT_PUBLIC_OTHER_NETWORK_APP_URL` | Where multisigs on other networks are reached (e.g. the testnet site from the mainnet one), named when local data left by another network is cleared | none |
+| `NEXT_PUBLIC_MIDEN_PROVER_URL` | Full remote prover URL, or `local` to prove in the browser. See [Proving in the browser](#proving-in-the-browser) for when a remote prover is needed | `local` |
 | `NEXT_PUBLIC_MIDEN_REGISTRATION_CODE` | Default registration invitation code on devnet, local and custom networks (testnet pre-fills `00000`; mainnet requires the creator's code) | `guardian` |
-| `NEXT_PUBLIC_PARA_API_KEY` | Enables Para signing | none |
+| `NEXT_PUBLIC_PARA_API_KEY` | Enables Para signing. Without it Para is not offered anywhere in the app | none |
+| `NEXT_PUBLIC_LOCAL_KEYS_ENABLED` | `true` offers local keys (a signing key kept unencrypted in the browser) in a production build on testnet, devnet or a local node. Ignored on mainnet and custom networks; at start-up the app also asks the node, and refuses local keys if its genesis is mainnet's or it cannot be reached. Development builds always offer them | off |
 | `NEXT_PUBLIC_PARA_ENVIRONMENT` | Para environment matching the key: `sandbox`, `beta` (for `beta_…` keys), `production`, or `development` (Para's local stack) | `development` |
+
+### Proving in the browser
+
+A transaction stays valid for a short time after it is built (about 54 seconds
+on mainnet), and executing, proving and submitting must fit inside it. Proving
+runs single-threaded in the browser. Measured on SDK 0.19.2 with a production
+build, a multisig receiving one note, on a 12-core laptop, one run each:
+
+| Multisig | Signer keys | Proving | Result |
+|---|---|---|---|
+| 1-of-1 | ECDSA (Ledger; local keys by default) | about 19 s | executed |
+| 2-of-3 | ECDSA | about 20 s | executed |
+| 1-of-1 | Falcon | about 61 s | "the transaction expired before it could be submitted" |
+
+So an ECDSA multisig can prove in the browser, with less margin on slower
+machines. A Falcon multisig needs
+`NEXT_PUBLIC_MIDEN_PROVER_URL`. A remote prover sees the full transaction
+witness, including private note contents.
+
+Local keys sign with ECDSA unless the user picks Falcon in the header's KEYS
+menu, which is possible while no account is loaded.
 
 The app has no built-in network endpoints: RPC, note transport and prover come from these variables as plain `http(s)` origins such as `https://rpc.testnet.miden.io`, with no path, query or credentials (SDK shorthands such as `testnet` are rejected), and a missing or invalid value stops the app at start-up with a message naming the variable. Likewise there is no fallback Guardian URL. This prevents an RC/devnet browser client from silently connecting to the previous public deployment.
 
@@ -72,7 +95,7 @@ npm run build
 
 This is the **direct USB** integration: browser → WebHID → Ledger Ethereum app.
 There is no Wallet Provider login, Ledger API key, app ID, `dAppIdentifier` or
-`originToken` to configure. Para credentials and the Miden Wallet extension are
+`originToken` to configure. Para credentials and the Bread extension are
 not required for Ledger testing.
 
 ### Prepare and connect
@@ -217,7 +240,7 @@ variables, implementation details and the complete physical-device checklist.
 
 Existing accounts and proposals from the previous network/serialization version are not migrated. Use a separate browser profile for branch testing so old accounts and local keys remain intact. If you deliberately reset an existing profile, clearing this origin's site data removes its IndexedDB, local storage and cookies, including browser-held keys; preserve any required account/key backups first.
 
-The SDK continues to own its existing `MidenClientDB` IndexedDB database. The application neither renames nor deletes it during startup. Signer keys remain in the separate `MultisigSignerKeys` database.
+The SDK owns its `MidenClientDB` IndexedDB database. On start-up the app resets it only when it was written by another Miden SDK version, or belongs to another network: it records the node URL and genesis commitment the store was synced against (`midenStoreNetwork` in local storage) and compares them with the configured node's, so a domain that moves from one network to another does not keep sending the old chain's genesis. A store from before this was recorded is reset once. Signer keys remain in the separate `MultisigSignerKeys` database and are never touched.
 
 When a new multisig account is created, the app:
 
@@ -240,13 +263,28 @@ Proposal rows show `signed/required` directly. Actions are derived from Guardian
 - an **Outdated** proposal (labelled at or below the account's nonce: another transaction took its slot, Guardian 0.18.1) exposes **Create again** instead of collecting signatures;
 - completed proposals have no action.
 
+## Signers
+
+The app signs with a local development key, Para, Ledger (ECDSA accounts), or the Miden Wallet extension (Bread).
+
+**Bread signs for a multisig from Bread 1.19.6.** Since Bread 1.18.1 the raw-word signature the app used before is gone: Bread refuses it for Guardian accounts and signs a domain-separated commitment for single-key accounts, which Guardian answers with 401. Bread 1.19.6 added two dedicated requests, `requestGuardianAuth` and `requestMultisigProposalApproval` (0xMiden/wallet#2679), and `MidenWalletSigner` of `@openzeppelin/miden-multisig-client` 0.22.0 signs through them (OpenZeppelin/guardian#649). With both, a Bread account logs in to Guardian, loads a multisig and signs proposals:
+
+- every Guardian authentication (an account request, the key lookup, a session grant, ending the sessions) goes through `requestGuardianAuth`, and a proposal is approved through `requestMultisigProposalApproval` with its transaction summary, which Bread reads itself. `signBytes` is not used;
+- the signer checks each answer: the scheme, that the commitment signed is the one requested and, for ECDSA, that the signature is by the key Bread connected with. It hands Guardian an ECDSA signature as 65 bytes `r||s||v`;
+- each request names the Guardian of the client that sends it, so after a Guardian switch it names the new one. A Guardian URL Bread does not accept (plain `http://` outside localhost) is left out of the request;
+- Bread shows a session grant itself, so the app does not ask for it a second time with its own confirmation.
+
+The app passes Bread's requests to the signer in `createSigner`; `src/lib/breadRequests.ts` finds them on the wallet adapter or on Bread's injected `window.midenWallet` and turns Bread's byte answers into the hex the signer expects. `tests/ledger/bread-wallet-signer.test.ts` runs this against the installed signer with a stand-in for Bread.
+
+**With an older Bread** (before 1.19.6) the requests are missing and the signer asks for a raw word through `signBytes`. Bread 1.18.1 and later refuses it, and an earlier one signs something Guardian answers with 401. Creating, loading or signing then fails with: "This Bread version cannot sign for a multisig. Update Bread, or use Ledger."
+
 ## Key files
 
 - `src/contexts/MultisigContext.tsx` — account, Guardian, proposal, signing, execution, and funding state
 - `src/lib/multisigApi.ts` — Guardian/Miden client setup, node registration, and private-note transport
 - `src/lib/proposalActions.ts` — centralized proposal action policy
 - `src/lib/initClient.ts` — browser Miden client and local signer-key initialization
-- `src/hooks/useMidenWallet.ts` — Miden Wallet extension adapter
+- `src/hooks/useMidenWallet.ts` — Bread extension adapter
 - `src/hooks/useParaSession.ts` — Para signer integration
 - `src/config/psm.ts` — runtime endpoint and network configuration
 

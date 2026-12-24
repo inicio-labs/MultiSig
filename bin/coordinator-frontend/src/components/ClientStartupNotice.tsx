@@ -9,7 +9,7 @@ import { useMultisig } from "@/contexts/MultisigContext";
  * so. If start-up fails, it shows the real reason and a Retry.
  */
 export function ClientStartupNotice() {
-  const { clientStartup, retryClientStartup } = useMultisig();
+  const { clientStartup, retryClientStartup, accountOperationBusy } = useMultisig();
   // Only mention start-up if it is noticeable, so fast (cached) starts don't flash a banner.
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -27,8 +27,9 @@ export function ClientStartupNotice() {
         </div>
         <button
           type="button"
+          disabled={accountOperationBusy}
           onClick={() => void retryClientStartup()}
-          className="min-h-8 shrink-0 rounded-[6px] bg-red-600 px-3 text-[12px] font-[500] text-white hover:bg-red-700"
+          className="min-h-8 shrink-0 rounded-[6px] bg-red-600 px-3 text-[12px] font-[500] text-white hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           Retry
         </button>
@@ -46,4 +47,26 @@ export function ClientStartupNotice() {
     );
   }
   return null;
+}
+
+/**
+ * After a start that had to clear local data left by another network, says so
+ * until dismissed. Start-up runs on whichever route the app opens on, so every
+ * layout mounts this; `className` places it there.
+ */
+export function StoreResetNotice({ className }: { className: string }) {
+  const { storeResetNotice, dismissStoreResetNotice } = useMultisig();
+  if (!storeResetNotice) return null;
+  return (
+    <div role="status" className={`${className} flex items-start justify-between gap-3 rounded-[8px] border border-[#FF550033] bg-[#FF55000A] px-3 py-2.5`}>
+      <span className="text-[12px] text-[#9A3412] wrap-break-word">{storeResetNotice}</span>
+      <button
+        type="button"
+        onClick={dismissStoreResetNotice}
+        className="min-h-8 shrink-0 rounded-[6px] border border-[#FF550066] px-3 text-[12px] font-[500] text-[#9A3412] hover:bg-[#FF550014]"
+      >
+        Dismiss
+      </button>
+    </div>
+  );
 }

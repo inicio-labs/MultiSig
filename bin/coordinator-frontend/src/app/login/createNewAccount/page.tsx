@@ -4,16 +4,21 @@ import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { useWalletForm } from "../../../hooks/useWalletForm";
 import { useMultisig } from "@/contexts/MultisigContext";
+import { isAdminMode } from "@/config/appMode";
+import { adminProcedureThresholds } from "@/lib/admin/accountDefaults";
 import { toast } from "sonner";
 import { MIDEN_NETWORK, MIDEN_REGISTRATION_CODE } from "@/config/psm";
 import { defaultInvitationCode, invitationCodeRequired } from "@/lib/midenNetwork";
+import { createSubmitGuard } from "@/lib/proposalActions";
+import { networkName, restorableFormFields } from "@/lib/networkBadge";
+import { errorText } from "@/lib/errors";
 
 // Force dynamic rendering to avoid WASM loading issues during build
 export const dynamic = 'force-dynamic';
 
 const CreateNewAccount = () => {
   const router = useRouter();
-  const { handleCreate, activeScheme, activeCommitment, walletSource, clientStartup, error: multisigError } = useMultisig();
+  const { handleCreate, activeScheme, activeCommitment, walletSource, clientStartup, creating, loadingAccount, startupGuardianConnecting, accountOperationBusy, error: multisigError } = useMultisig();
   const {
     formData,
     currentStep,
@@ -26,6 +31,7 @@ const CreateNewAccount = () => {
   } = useWalletForm();
 
   const [isCreating, setIsCreating] = useState(false);
+  const [createGuard] = useState(() => createSubmitGuard());
   // Node-registration invitation code, pre-filled with the network default and
   // editable; required where the network has no default (mainnet). Never stored
   // with the form data.
@@ -45,7 +51,7 @@ const CreateNewAccount = () => {
   const walletSourceLabel = walletSource === 'ledger' ? 'You (Ledger)' : walletSource === 'para'
     ? 'You (Para)'
     : walletSource === 'miden-wallet'
-      ? 'You (Miden Wallet)'
+      ? 'You (Bread)'
       : 'You (Local)';
 
   // Auto-populate Signer 1 with the active wallet commitment.
@@ -70,7 +76,7 @@ const CreateNewAccount = () => {
 
     if (savedData) {
       const parsedData = JSON.parse(savedData);
-      Object.entries(parsedData).forEach(([key, value]) => {
+      restorableFormFields(parsedData).forEach(([key, value]) => {
         if (key === "signerAddresses") {
           (value as string[]).forEach((address, index) => {
             // Skip signer 0 - it's auto-populated from wallet
@@ -199,28 +205,32 @@ const CreateNewAccount = () => {
     setActiveSignerIndex(index);
   };
   const handleCreateWallet = async () => {
-    setIsCreating(true);
-    setCreationError(null);
+    await createGuard.run(async () => {
+      setIsCreating(true);
+      setCreationError(null);
 
-    try {
-      // Signer 1 (index 0) is "us" — handled internally by handleCreate.
-      // Only pass the "other" signer commitments (index 1+).
-      const otherCommitments = formData.signerPublicKeys
-        .slice(1)
-        .filter((k: string) => k.trim() !== '');
-      const threshold = parseInt(formData.signatureThreshold, 10);
+      try {
+        // Signer 1 (index 0) is "us" — handled internally by handleCreate.
+        // Only pass the "other" signer commitments (index 1+).
+        const otherCommitments = formData.signerPublicKeys
+          .slice(1)
+          .filter((k: string) => k.trim() !== '');
+        const threshold = parseInt(formData.signatureThreshold, 10);
 
-      await handleCreate(otherCommitments, threshold, undefined, activeScheme, { invitationCode });
+        const procedureThresholds = isAdminMode ? adminProcedureThresholds(threshold) : undefined;
+        const created = await handleCreate(otherCommitments, threshold, procedureThresholds, activeScheme, { invitationCode });
+        if (!created) return;
 
-      toast.success("Multisig account created successfully!");
-      router.push("/dashboard/home");
-    } catch (error) {
-      setCreationError(
-        error instanceof Error ? error.message : "Failed to create wallet"
-      );
-    } finally {
-      setIsCreating(false);
-    }
+        toast.success("Multisig account created successfully!");
+        router.push("/dashboard/home");
+      } catch (error) {
+        setCreationError(
+          errorText(error) ?? "Failed to create wallet"
+        );
+      } finally {
+        setIsCreating(false);
+      }
+    });
   };
 
   const handlePrevious = () => {
@@ -422,7 +432,7 @@ const CreateNewAccount = () => {
                   </div>
                   <input
                     type="text"
-                    value={formData.network}
+                    value={networkName(MIDEN_NETWORK)}
                     disabled
                     className="bg-[rgba(245,245,245,1)] w-full lg:h-[56px] md:h-[52px] sm:h-[48px] px-3 h-[40px] rounded-[6px] text-[rgba(0,0,0,0.48)] font-[400] text-[13px] cursor-not-allowed"
                   />
@@ -506,7 +516,7 @@ const CreateNewAccount = () => {
                               </div>
                               <div className="flex flex-col space-y-1.5">
                                 {[
-                                  'Open Miden Wallet extension',
+                                  'Open the Bread extension',
                                   'Click Settings icon',
                                   'Click Advanced settings',
                                   'Copy Account public key',
@@ -694,7 +704,7 @@ const CreateNewAccount = () => {
                       Network
                     </div>
                     <div className="font-geist font-[500] lg:text-[12px] md:text-[11px] sm:text-[10px] text-[9.5px] text-[rgba(0,0,0,0.55)]">
-                      {formData.network}
+                      {networkName(MIDEN_NETWORK)}
                     </div>
                   </div>
                   <div className="w-full h-[1px] bg-[rgba(217,217,217,1)] opacity-[40%]"></div>
@@ -831,6 +841,9 @@ const CreateNewAccount = () => {
               onClick={handleNext}
               disabled={
                 isCreating ||
+                creating ||
+                loadingAccount ||
+                (accountOperationBusy && !startupGuardianConnecting) ||
                 (currentStep === 1 &&
                   (!formData.walletName ||
                     !formData.signatureThreshold ||
