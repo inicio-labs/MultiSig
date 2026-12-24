@@ -2,7 +2,9 @@
 import React, { useMemo } from "react";
 import Image from "next/image";
 import media from "../../../../public/media";
+import AdminTransactions from "../components/AdminTransactions";
 import PendingActions from "../components/PendingActions";
+import { isAdminMode } from "@/config/appMode";
 import TransactionHistory from "../components/TransactionHistory";
 import { useMultisig } from "@/contexts/MultisigContext";
 import { useTransactionHistory } from "@/hooks/useTransactionHistory";
@@ -102,4 +104,7 @@ const Transactions: React.FC = () => {
   );
 };
 
-export default Transactions;
+// Fixed per build, so the two never swap on a mounted page.
+const Page: React.FC = () => (isAdminMode ? <AdminTransactions /> : <Transactions />);
+
+export default Page;

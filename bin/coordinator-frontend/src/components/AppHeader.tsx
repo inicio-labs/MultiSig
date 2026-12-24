@@ -1,23 +1,28 @@
 'use client';
 
-import { GUARDIAN_ENDPOINT, LOCAL_KEYS_ENABLED } from '@/config/psm';
+import { GUARDIAN_ENDPOINT, PARA_ENABLED } from '@/config/psm';
 import { GuardianChoices } from '@/components/GuardianChoices';
 import React, { useState, useEffect, useRef } from 'react';
 import { useMultisig } from '@/contexts/MultisigContext';
-import { copyToClipboard, truncateHex } from '@/lib/helpers';
+import { copyToClipboard, truncateHex, toBech32Address } from '@/lib/helpers';
 import { toast } from 'sonner';
+import { applyGuardianConnectResult } from '@/lib/guardianUrl';
 import { SignerChip } from '@/components/SignerChip';
+import { NetworkBadge } from '@/components/NetworkBadge';
 
 export function AppHeader() {
   const {
     signer,
     generatingSigner,
+    localKeysAvailable,
     activeScheme,
     multisig,
     walletSource,
     setWalletSource,
+    setLocalKeyScheme,
     paraSession,
     midenWalletSession,
+    connectingMidenWallet,
     connectMidenWallet,
     disconnectMidenWallet,
     openParaModal,
@@ -55,12 +60,12 @@ export function AppHeader() {
     setGuardianError(null);
     // The URL is committed by connectToGuardian only once it is actually in use.
     const result = await connectToGuardian(urlInput.trim());
-    if (!result.ok) {
-      setGuardianError(result.error);
-      return;
-    }
-    toast.success('Connected to Guardian');
-    setGuardianPopoverOpen(false);
+    applyGuardianConnectResult(result, {
+      onSuccess: () => toast.success('Connected to Guardian'),
+      onWarning: (warning) => toast.warning(warning),
+      onError: (error) => setGuardianError(error),
+      onClose: () => setGuardianPopoverOpen(false),
+    });
   };
 
   const handleCopy = (text: string, label: string) => {
@@ -69,7 +74,10 @@ export function AppHeader() {
 
   return (
     <header className="flex items-center justify-between py-3 px-6 border-b border-[#00000019] bg-white font-dmmono">
-      <div className="text-[14px] font-[500] uppercase">Miden Multisig</div>
+      <div className="flex items-center gap-3">
+        <div className="text-[14px] font-[500] uppercase">Miden Multisig</div>
+        <NetworkBadge />
+      </div>
 
       <div className="flex items-center gap-2">
         {/* Wallet Source Selector */}
@@ -85,7 +93,7 @@ export function AppHeader() {
             {walletSource === 'local' && !paraSession.connected && !midenWalletSession.connected && 'LOCAL KEYS'}
             {walletSource === 'local' && paraSession.connected && 'LOCAL (PARA AVAIL)'}
             {walletSource === 'para' && (paraSession.connected ? 'PARA' : 'PARA · NOT CONNECTED')}
-            {walletSource === 'miden-wallet' && (midenWalletSession.connected ? 'MIDEN WALLET' : 'MIDEN WALLET · NOT CONNECTED')}
+            {walletSource === 'miden-wallet' && (midenWalletSession.connected ? 'BREAD' : 'BREAD · NOT CONNECTED')}
             {walletSource === 'ledger' && (ledger.signer ? 'LEDGER ●' : 'LEDGER DISCONNECTED')}
             {(walletSource === 'para' && paraSession.connected) || (walletSource === 'miden-wallet' && midenWalletSession.connected) ? ' ●' : ''}
           </button>
@@ -102,13 +110,15 @@ export function AppHeader() {
                 {ledger.selected && ledger.signer && <div className="px-3 text-[10px] break-all">
                   <div title={ledger.selected.path}>{ledger.selected.address}</div>
                   <button type="button" className="mt-1 text-gray-600 underline" onClick={() => handleCopy(ledger.signer!.commitment, 'Public key commitment')}>Copy public key commitment</button>
-                  <button type="button" onClick={ledger.disconnect} className="ml-3 text-red-600 underline">Disconnect</button>
+                  {walletSource !== 'ledger' && <button type="button" disabled={accountOperationBusy} onClick={() => { setWalletSource('ledger'); setWalletPopoverOpen(false); }} className="mt-1 ml-3 text-[#FF5500] underline disabled:opacity-50">Use Ledger</button>}
+                  <button type="button" disabled={accountOperationBusy} onClick={ledger.disconnect} className="ml-3 text-red-600 underline disabled:opacity-50">Disconnect</button>
                 </div>}
                 {ledger.error && !ledger.open && <p role="alert" className="text-[10px] text-red-700">{ledger.error}</p>}
-                {LOCAL_KEYS_ENABLED && (
+                {localKeysAvailable && (
                   <button
                     onClick={() => { setWalletSource('local'); setWalletPopoverOpen(false); }}
-                    className={`w-full text-left px-3 py-2 text-[11px] rounded-sm border ${
+                    disabled={accountOperationBusy}
+                    className={`w-full text-left px-3 py-2 text-[11px] rounded-sm border disabled:opacity-50 ${
                       walletSource === 'local' ? 'bg-[#FF5500] text-white border-[#FF5500]' : 'border-[#00000019] hover:border-[#FF5500]'
                     }`}
                   >
@@ -116,10 +126,11 @@ export function AppHeader() {
                   </button>
                 )}
 
-                {paraSession.connected ? (
+                {!PARA_ENABLED ? null : paraSession.connected ? (
                   <button
                     onClick={() => { setWalletSource('para'); setWalletPopoverOpen(false); }}
-                    className={`w-full text-left px-3 py-2 text-[11px] rounded-sm border ${
+                    disabled={accountOperationBusy}
+                    className={`w-full text-left px-3 py-2 text-[11px] rounded-sm border disabled:opacity-50 ${
                       walletSource === 'para' ? 'bg-[#FF5500] text-white border-[#FF5500]' : 'border-[#00000019] hover:border-[#FF5500]'
                     }`}
                   >
@@ -128,12 +139,13 @@ export function AppHeader() {
                 ) : (
                   <button
                     onClick={() => { openParaModal(); setWalletPopoverOpen(false); }}
-                    className="w-full text-left px-3 py-2 text-[11px] rounded-sm border border-[#00000019] hover:border-[#FF5500]"
+                    disabled={accountOperationBusy}
+                    className="w-full text-left px-3 py-2 text-[11px] rounded-sm border border-[#00000019] hover:border-[#FF5500] disabled:opacity-50"
                   >
                     CONNECT PARA WALLET
                   </button>
                 )}
-                {paraSession.connected && paraSession.commitment && (
+                {PARA_ENABLED && paraSession.connected && paraSession.commitment && (
                   <div
                     className="text-[10px] text-gray-500 px-3 cursor-pointer hover:text-black break-all"
                     onClick={() => handleCopy(paraSession.commitment!, 'Para commitment')}
@@ -142,19 +154,28 @@ export function AppHeader() {
                   </div>
                 )}
 
-                {midenWalletSession.connected ? (
+                {connectingMidenWallet ? (
+                  <button
+                    onClick={() => void disconnectMidenWallet()}
+                    className="w-full text-left px-3 py-2 text-[11px] rounded-sm border border-red-300 text-red-600 hover:bg-red-50"
+                  >
+                    CANCEL BREAD
+                  </button>
+                ) : midenWalletSession.connected ? (
                   <div className="flex items-center gap-1">
                     <button
                       onClick={() => { setWalletSource('miden-wallet'); setWalletPopoverOpen(false); }}
-                      className={`flex-1 text-left px-3 py-2 text-[11px] rounded-sm border ${
+                      disabled={accountOperationBusy}
+                      className={`flex-1 text-left px-3 py-2 text-[11px] rounded-sm border disabled:opacity-50 ${
                         walletSource === 'miden-wallet' ? 'bg-[#FF5500] text-white border-[#FF5500]' : 'border-[#00000019] hover:border-[#FF5500]'
                       }`}
                     >
-                      MIDEN WALLET (connected)
+                      BREAD (connected)
                     </button>
                     <button
-                      onClick={() => disconnectMidenWallet()}
-                      className="px-2 py-2 text-[10px] text-red-500 hover:text-red-700"
+                      onClick={() => void disconnectMidenWallet()}
+                      disabled={accountOperationBusy}
+                      className="px-2 py-2 text-[10px] text-red-500 hover:text-red-700 disabled:opacity-50"
                     >
                       X
                     </button>
@@ -162,9 +183,10 @@ export function AppHeader() {
                 ) : (
                   <button
                     onClick={() => { connectMidenWallet(); setWalletPopoverOpen(false); }}
-                    className="w-full text-left px-3 py-2 text-[11px] rounded-sm border border-[#00000019] hover:border-[#FF5500]"
+                    disabled={accountOperationBusy}
+                    className="w-full text-left px-3 py-2 text-[11px] rounded-sm border border-[#00000019] hover:border-[#FF5500] disabled:opacity-50"
                   >
-                    CONNECT MIDEN WALLET
+                    CONNECT BREAD
                   </button>
                 )}
                 {midenWalletSession.connected && midenWalletSession.commitment && (
@@ -197,23 +219,41 @@ export function AppHeader() {
                 <div className="flex flex-col gap-2">
                   {multisig?.accountId && (
                     <div>
-                      <div className="text-[9px] text-gray-400 mb-0.5">Account Address</div>
+                      <div className="text-[9px] text-gray-400 mb-0.5">Account ID</div>
                       <div
                         className="text-[10px] bg-gray-50 px-2 py-1.5 rounded-sm cursor-pointer hover:bg-gray-100 break-all"
-                        onClick={() => handleCopy(multisig.accountId, 'Account address')}
-                        title="Click to copy"
+                        onClick={() => handleCopy(multisig.accountId, 'Account ID')}
+                        title="Click to copy hex account ID"
                       >
                         {truncateHex(multisig.accountId, 12, 8)}
                       </div>
+                      {toBech32Address(multisig.accountId) && (
+                        <>
+                          <div className="text-[9px] text-gray-400 mb-0.5 mt-1.5">Address</div>
+                          <div
+                            className="text-[10px] bg-gray-50 px-2 py-1.5 rounded-sm cursor-pointer hover:bg-gray-100 break-all"
+                            onClick={() => handleCopy(toBech32Address(multisig.accountId)!, 'Address')}
+                            title="Click to copy address"
+                          >
+                            {toBech32Address(multisig.accountId)}
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
                   <div>
                     <div className="flex items-center gap-2 mb-1">
-                      <span className={`px-2 py-0.5 text-[10px] rounded-sm ${
-                        activeScheme === 'falcon' && walletSource === 'local' ? 'bg-[#FF5500] text-white' : 'bg-gray-100 text-gray-600'
-                      }`}>
+                      <button
+                        type="button"
+                        onClick={() => setLocalKeyScheme('falcon')}
+                        disabled={walletSource !== 'local' || activeScheme === 'falcon' || accountOperationBusy}
+                        title={activeScheme === 'falcon' ? undefined : 'Sign with this key'}
+                        className={`px-2 py-0.5 text-[10px] rounded-sm ${
+                          activeScheme === 'falcon' && walletSource === 'local' ? 'bg-[#FF5500] text-white' : 'bg-gray-100 text-gray-600 enabled:hover:bg-gray-200'
+                        }`}
+                      >
                         FALCON
-                      </span>
+                      </button>
                       {activeScheme === 'falcon' && walletSource === 'local' && (
                         <span className="text-[10px] text-gray-400">active</span>
                       )}
@@ -228,11 +268,17 @@ export function AppHeader() {
                   </div>
                   <div>
                     <div className="flex items-center gap-2 mb-1">
-                      <span className={`px-2 py-0.5 text-[10px] rounded-sm ${
-                        activeScheme === 'ecdsa' && walletSource === 'local' ? 'bg-[#FF5500] text-white' : 'bg-gray-100 text-gray-600'
-                      }`}>
+                      <button
+                        type="button"
+                        onClick={() => setLocalKeyScheme('ecdsa')}
+                        disabled={walletSource !== 'local' || activeScheme === 'ecdsa' || accountOperationBusy}
+                        title={activeScheme === 'ecdsa' ? undefined : 'Sign with this key'}
+                        className={`px-2 py-0.5 text-[10px] rounded-sm ${
+                          activeScheme === 'ecdsa' && walletSource === 'local' ? 'bg-[#FF5500] text-white' : 'bg-gray-100 text-gray-600 enabled:hover:bg-gray-200'
+                        }`}
+                      >
                         ECDSA
-                      </span>
+                      </button>
                       {activeScheme === 'ecdsa' && walletSource === 'local' && (
                         <span className="text-[10px] text-gray-400">active</span>
                       )}
@@ -286,7 +332,8 @@ export function AppHeader() {
               {guardianError && <p role="alert" className="text-[10px] text-red-700 mb-2 wrap-break-word">{guardianError}</p>}
               <button
                 onClick={() => void handleGuardianSave()}
-                className="px-3 py-1.5 bg-[#FF5500] text-white text-[11px] rounded-sm hover:bg-[#E04A00] transition-colors"
+                disabled={accountOperationBusy}
+                className="px-3 py-1.5 bg-[#FF5500] text-white text-[11px] rounded-sm hover:bg-[#E04A00] transition-colors disabled:opacity-50"
               >
                 SAVE & RECONNECT
               </button>
