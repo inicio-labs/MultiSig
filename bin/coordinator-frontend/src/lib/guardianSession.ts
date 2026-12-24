@@ -16,6 +16,7 @@ import {
   type Signer,
 } from '@openzeppelin/guardian-client';
 import type { WalletSource } from '@/wallets/types';
+import { copySignerCapabilities } from './breadRequests';
 import { formatError } from './errors';
 
 /**
@@ -135,13 +136,21 @@ export async function retryIfSessionDied<T>(request: () => Promise<T>): Promise<
   }
 }
 
-function failure(error: unknown): GuardianSessionState {
+export const GUARDIAN_NOT_COSIGNER_MESSAGE = 'Guardian does not list this wallet as a cosigner of any account yet.';
+
+function failure(
+  error: unknown,
+  classifyError?: (error: unknown, signer: Signer) => string | null,
+  signer?: Signer,
+): GuardianSessionState {
   if (error instanceof GuardianSessionsUnsupportedError) return { phase: 'unsupported' };
   if (error instanceof SessionGrantDeclinedError) {
     return { phase: 'failed', message: 'Session declined: Guardian requests ask the wallet each time.' };
   }
+  const classified = signer ? classifyError?.(error, signer) : null;
+  if (classified) return { phase: 'failed', message: classified };
   if (error instanceof GuardianHttpError && error.status === 403) {
-    return { phase: 'failed', message: 'Guardian does not list this wallet as a cosigner of any account yet.' };
+    return { phase: 'failed', message: GUARDIAN_NOT_COSIGNER_MESSAGE };
   }
   return { phase: 'failed', message: formatError(error, 'Could not start a Guardian session') };
 }
@@ -154,6 +163,16 @@ export interface SessionManagerDeps {
   confirm: (grant: SessionGrantFields) => Promise<boolean>;
   /** Closes a confirmation that is still open (answers "no"). */
   cancelConfirm: () => void;
+  /**
+   * Whether `signer`'s wallet shows the grant itself (Bread with its dedicated
+   * Guardian request): the app then does not ask a second time.
+   */
+  walletShowsGrant?: (signer: Signer) => boolean;
+  /**
+   * Optional wallet-error classifier applied before Guardian's generic session
+   * failure message (for example, to tell an older Bread user to update).
+   */
+  classifyError?: (error: unknown, signer: Signer) => string | null;
   onState: (state: GuardianSessionState) => void;
   store?: () => SessionKeyStore;
   start?: Start;
@@ -250,10 +269,11 @@ export class GuardianSessionManager {
       session = await this.resumeOn(guardian, signer, this.store(), { onEnded });
       if (!session && prompt && current()) {
         this.deps.onState({ phase: 'starting' });
-        session = await this.start(guardian, signer, { store: this.store(), confirm: this.deps.confirm, onEnded });
+        const confirm = this.deps.walletShowsGrant?.(signer) ? () => true : this.deps.confirm;
+        session = await this.start(guardian, signer, { store: this.store(), confirm, onEnded });
       }
     } catch (error) {
-      if (current()) this.deps.onState(failure(error));
+      if (current()) this.deps.onState(failure(error, this.deps.classifyError, signer));
       return;
     }
     if (!current()) {
@@ -264,7 +284,10 @@ export class GuardianSessionManager {
       }
       return;
     }
-    if (session) this.sessions.set(guardian, session);
+    if (session) {
+      this.sessions.set(guardian, session);
+      copySignerCapabilities(signer, guardian);
+    }
     this.report();
   }
 

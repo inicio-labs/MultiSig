@@ -12,7 +12,7 @@ import { midenWalletDisconnectedByUser } from "@/lib/walletReconnect";
 import type { WalletSource } from "@/wallets/types";
 
 const PRIMARY = "inline-flex h-10 min-w-[200px] items-center justify-center rounded-[8px] bg-[#FF5500] px-4 text-[14px] font-[500] text-white transition-colors hover:bg-[#E64A00] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5500] disabled:cursor-not-allowed disabled:opacity-60";
-const SECONDARY = "inline-flex h-9 min-w-[200px] items-center justify-center rounded-[8px] border border-[rgba(0,0,0,0.12)] bg-white px-4 text-[13px] font-[500] text-[#111] transition-colors hover:bg-gray-50";
+const SECONDARY = "inline-flex h-9 min-w-[200px] items-center justify-center rounded-[8px] border border-[rgba(0,0,0,0.12)] bg-white px-4 text-[13px] font-[500] text-[#111] transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60";
 const EXTERNAL: WalletSource[] = ["miden-wallet", "para", "ledger"];
 
 function savedValue(key: string): string | null {
@@ -40,6 +40,8 @@ const AccountGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     setWalletSource,
     activeCommitment,
     loadingAccount,
+    accountOperationBusy,
+    startupGuardianConnecting,
     error,
     clientStartup,
     retryClientStartup,
@@ -58,10 +60,18 @@ const AccountGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [waitedForWallet, setWaitedForWallet] = useState(false);
   const [otherWallets, setOtherWallets] = useState(false);
 
+  // The wallet reconnects on its own only once the client has started: the wait begins then.
+  const started = clientStartup.phase === "ready";
   useEffect(() => {
+    if (!started) return;
     const timer = setTimeout(() => setWaitedForWallet(true), WALLET_RECONNECT_WAIT_MS);
     return () => clearTimeout(timer);
-  }, []);
+  }, [started]);
+
+  // A load is refused while another operation holds the account lock (connecting
+  // the wallet holds it as its key arrives here), so opening waits for its end.
+  // The start-up's own Guardian connection is the exception: a load waits for it.
+  const blocked = loadingAccount || (accountOperationBusy && !startupGuardianConnecting);
 
   // A connected wallet opens the saved account, once per connection
   // (shouldOpenSavedAccount): a failed load waits for Try again, and an account
@@ -79,12 +89,12 @@ const AccountGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       tried.current = key;
       return;
     }
-    if (!savedId || !shouldOpenSavedAccount({ accountOpen: false, loading: loadingAccount, savedId, walletKey: key, triedKey: tried.current })) return;
+    if (!savedId || !shouldOpenSavedAccount({ accountOpen: false, loading: blocked, savedId, walletKey: key, triedKey: tried.current })) return;
     tried.current = key;
     handleLoad(savedId, schemeFor(walletSource)).catch(() => {
       // Shown below through `error`.
     });
-  }, [multisig, loadingAccount, savedId, activeCommitment, walletSource, handleLoad]);
+  }, [multisig, blocked, savedId, activeCommitment, walletSource, handleLoad]);
 
   const view = gateView({
     accountOpen: Boolean(multisig),
@@ -160,7 +170,7 @@ const AccountGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         <>
           <h1 className="text-[16px] font-[500] text-[#111]">{view.kind === "session-ended" ? "Session ended" : "Connect your wallet"}</h1>
           {which}
-          <button type="button" onClick={() => connect(view.wallet)} disabled={view.wallet === "ledger" && ledger.open} className={PRIMARY}>
+          <button type="button" onClick={() => connect(view.wallet)} disabled={blocked || (view.wallet === "ledger" && ledger.open)} className={PRIMARY}>
             Connect {WALLET_NAME[view.wallet]}
           </button>
         </>
@@ -200,7 +210,7 @@ const AccountGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           </button>
         )}
         {canSwitch && otherWallets && others.map((source) => (
-          <button key={source} type="button" onClick={() => connect(source)} className={SECONDARY}>
+          <button key={source} type="button" onClick={() => connect(source)} disabled={blocked} className={SECONDARY}>
             Connect {WALLET_NAME[source]}
           </button>
         ))}

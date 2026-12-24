@@ -7,13 +7,15 @@ import { MIDEN_NETWORK } from "@/config/psm";
 import { accountIdFromInput, accountLookupRunner, type AccountLookup } from "@/lib/findAccounts";
 import type { WalletSource } from "@/wallets/types";
 import { toast } from "sonner";
+import { createSubmitGuard } from "@/lib/proposalActions";
+import { errorText } from "@/lib/errors";
 
 // Force dynamic rendering to avoid WASM loading issues during build
 export const dynamic = 'force-dynamic';
 
 /** What the button says while the wallet asks for the lookup signature. */
 const CHECK_WALLET: Record<WalletSource, string> = {
-    "miden-wallet": "Check Miden Wallet",
+    "miden-wallet": "Check Bread",
     para: "Check Para",
     ledger: "Approve on Ledger",
     local: "Signing",
@@ -38,7 +40,7 @@ const LoadExistingWallet = () => {
     const router = useRouter();
     const { setWalletId } = useAuth();
     const {
-        handleLoad, findMyAccounts, loadingAccount, error: multisigError,
+        handleLoad, findMyAccounts, creating, loadingAccount, startupGuardianConnecting, accountOperationBusy, error: multisigError,
         activeScheme, activeCommitment, walletSource,
     } = useMultisig();
     const [accountAddress, setAccountAddress] = useState("");
@@ -53,6 +55,7 @@ const LoadExistingWallet = () => {
     useEffect(() => {
         lookups.reset();
     }, [activeCommitment, lookups]);
+    const [loadGuard] = useState(() => createSubmitGuard());
 
     const handleLoadWallet = async () => {
         if (!accountAddress.trim() || !accountName.trim()) {
@@ -69,29 +72,31 @@ const LoadExistingWallet = () => {
             return;
         }
 
-        setLocalError(null);
-        try {
-            await handleLoad(accountId, activeScheme);
+        await loadGuard.run(async () => {
+            setLocalError(null);
+            try {
+                const loaded = await handleLoad(accountId, activeScheme);
+                if (!loaded) return;
 
-            // Store walletFormData with just walletName
-            const walletFormData = {
-                walletName: accountName.trim(),
-                signatureThreshold: "",
-                totalSigners: "",
-                network: "",
-                signerAddresses: [],
-                signerPublicKeys: []
-            };
-            localStorage.setItem("walletFormData", JSON.stringify(walletFormData));
+                // Store walletFormData with just walletName
+                const walletFormData = {
+                    walletName: accountName.trim(),
+                    signatureThreshold: "",
+                    totalSigners: "",
+                    signerAddresses: [],
+                    signerPublicKeys: []
+                };
+                localStorage.setItem("walletFormData", JSON.stringify(walletFormData));
 
-            setWalletId(accountId);
-            localStorage.setItem("currentWalletId", accountId);
-            router.push("/dashboard/home");
-        } catch (error) {
-            const msg = error instanceof Error ? error.message : "Failed to load account";
-            setLocalError(msg);
-            toast.error(msg);
-        }
+                setWalletId(accountId);
+                localStorage.setItem("currentWalletId", accountId);
+                router.push("/dashboard/home");
+            } catch (error) {
+                const msg = errorText(error) ?? "Failed to load account";
+                setLocalError(msg);
+                toast.error(msg);
+            }
+        });
     };
 
     const displayError = localError || multisigError;
@@ -231,7 +236,7 @@ const LoadExistingWallet = () => {
                         </button>
                         <button
                             onClick={handleLoadWallet}
-                            disabled={loadingAccount || lookupBusy}
+                            disabled={loadingAccount || lookupBusy || creating || (accountOperationBusy && !startupGuardianConnecting)}
                             className="bg-[rgba(255,85,0,1)] px-4 min-w-[144px] rounded-[8px] h-full font-[500] lg:text-[14px] md:text-[13px] sm:text-[12px] text-[11px] text-white disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                             {loadingAccount ? "Loading..." : "Load Account"}

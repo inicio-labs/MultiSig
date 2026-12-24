@@ -72,3 +72,15 @@ export function TokenAmount({ faucetId, amount, className }: {
   }
   return <span className={className}>…</span>;
 }
+
+/** Just the symbol, tagged when unverified (or the short faucet id while unknown). */
+export function TokenSymbol({ faucetId, className }: { faucetId: string; className?: string }) {
+  const token = useToken(faucetId);
+  if (token.status !== 'ready') return <span className={className}>{shortFaucetId(faucetId)}</span>;
+  return (
+    <span className={className}>
+      {token.symbol}
+      {token.verification === 'unverified' && <> <UnverifiedTag /></>}
+    </span>
+  );
+}

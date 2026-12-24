@@ -67,7 +67,7 @@ export function shouldOpenSavedAccount(input: {
 }
 
 export const WALLET_NAME: Record<WalletSource, string> = {
-  'miden-wallet': 'Miden Wallet',
+  'miden-wallet': 'Bread',
   para: 'Para',
   ledger: 'Ledger',
   local: 'Local key',
